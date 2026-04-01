@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Static Partitioning — CPU Scheduler</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f5f4f0;
+    --surface: #ffffff;
+    --border: #d6d3cc;
+    --accent: #1a1a2e;
+    --accent2: #4a6fa5;
+    --text: #1a1a1a;
+    --muted: #7a7670;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+    --radius: 6px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    font-size: 14px;
+  }
+
+  header {
+    background: var(--accent);
+    color: #fff;
+    padding: 14px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .logo { font-family: var(--mono); font-size: 0.95rem; letter-spacing: 2px; font-weight: 600; }
+  .logo span { color: #7eb3f5; }
+  .header-badge {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 2px;
+    color: rgba(255,255,255,0.45);
+    border: 1px solid rgba(255,255,255,0.15);
+    padding: 3px 10px;
+    border-radius: 3px;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    gap: 0;
+    min-height: calc(100vh - 50px);
+  }
+
+  /* LEFT */
+  .left-panel {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .section-label {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 2.5px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .cores-row { display: flex; align-items: center; gap: 10px; }
+  .cores-row label { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+  .cores-select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 7px 12px;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--text);
+    outline: none;
+    flex: 1;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .cores-select:focus { border-color: var(--accent2); }
+
+  .proc-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78rem; }
+  .proc-table th {
+    color: var(--muted); font-size: 0.63rem; letter-spacing: 2px; text-transform: uppercase;
+    padding: 0 6px 8px 6px; text-align: left; border-bottom: 1px solid var(--border);
+  }
+  .proc-table td { padding: 5px 4px; border-bottom: 1px solid rgba(214,211,204,0.5); vertical-align: middle; }
+  .proc-table input[type="number"] {
+    width: 52px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .proc-table input:focus { border-color: var(--accent2); }
+
+  .pid-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+
+  .btn-del {
+    background: none; border: none; color: #bbb; cursor: pointer;
+    font-size: 0.9rem; padding: 2px 5px; border-radius: 3px;
+    transition: color 0.15s, background 0.15s; line-height: 1;
+  }
+  .btn-del:hover { color: #e55; background: rgba(229,85,85,0.1); }
+
+  .btn-add {
+    background: var(--bg);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 8px 14px;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+    cursor: pointer;
+    width: 100%;
+    text-align: left;
+    transition: border-color 0.15s, color 0.15s;
+    margin-top: 4px;
+  }
+  .btn-add:hover { border-color: var(--accent2); color: var(--accent2); }
+
+  .btn-run {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: var(--radius);
+    padding: 12px 20px;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    width: 100%;
+    transition: background 0.15s, transform 0.1s;
+    margin-top: auto;
+  }
+  .btn-run:hover { background: #2d2d50; }
+  .btn-run:active { transform: scale(0.99); }
+  .btn-run:disabled { background: #888; cursor: not-allowed; }
+
+  /* RIGHT */
+  .right-panel { padding: 28px; display: flex; flex-direction: column; gap: 24px; }
+
+  .metrics-row { display: flex; gap: 16px; }
+  .metric-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    flex: 1;
+  }
+  .metric-val { font-family: var(--mono); font-size: 1.9rem; font-weight: 600; color: var(--accent); line-height: 1; }
+  .metric-label { font-size: 0.65rem; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; margin-top: 5px; font-family: var(--mono); }
+
+  .panel-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+  }
+  .panel-title { font-family: var(--mono); font-size: 0.65rem; letter-spacing: 2.5px; text-transform: uppercase; color: var(--muted); margin-bottom: 16px; }
+
+  /* Gantt */
+  .gantt-core-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .gantt-core-row { display: flex; align-items: center; gap: 10px; }
+  .core-label { font-family: var(--mono); font-size: 0.65rem; color: var(--muted); width: 44px; text-align: right; flex-shrink: 0; letter-spacing: 1px; }
+  .gantt-track { position: relative; flex: 1; height: 36px; background: var(--bg); border-radius: 4px; overflow: visible; }
+  .gantt-block {
+    position: absolute; top: 3px; height: 30px; border-radius: 3px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 0.68rem; font-weight: 600;
+    color: #fff; overflow: hidden; white-space: nowrap;
+    cursor: default; box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+    transition: opacity 0.15s;
+  }
+  .gantt-block:hover { opacity: 0.82; }
+  .gantt-idle {
+    background: repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(0,0,0,0.04) 3px, rgba(0,0,0,0.04) 6px) !important;
+    border: 1px dashed #ddd;
+    box-shadow: none !important;
+  }
+  .gantt-axis { display: flex; margin-left: 54px; position: relative; height: 18px; margin-top: 4px; }
+  .gantt-tick { position: absolute; font-family: var(--mono); font-size: 0.6rem; color: var(--muted); transform: translateX(-50%); }
+
+  .core-legend { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 0.68rem; color: var(--muted); }
+  .legend-dot { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+
+  /* Results table */
+  .results-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78rem; }
+  .results-table th {
+    color: var(--muted); font-size: 0.63rem; letter-spacing: 2px; text-transform: uppercase;
+    padding: 0 12px 10px 12px; text-align: left; border-bottom: 1px solid var(--border);
+  }
+  .results-table td { padding: 9px 12px; border-bottom: 1px solid rgba(214,211,204,0.5); }
+  .results-table .num { text-align: right; color: var(--accent); font-weight: 500; }
+  .results-table tr:last-child td { border-bottom: none; }
+
+  .empty { text-align: center; padding: 40px 20px; color: var(--muted); font-family: var(--mono); font-size: 0.78rem; letter-spacing: 1px; }
+
+  .error-msg { background: #fff0f0; border: 1px solid #fcc; border-radius: 4px; color: #c33; padding: 10px 14px; font-family: var(--mono); font-size: 0.78rem; }
+
+  @media (max-width: 700px) {
+    .layout { grid-template-columns: 1fr; }
+    .left-panel { border-right: none; border-bottom: 1px solid var(--border); }
+    .metrics-row { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">PARALLEL<span>OS</span></div>
+  <div class="header-badge">MULTICORE CPU SCHEDULER</div>
+</header>
+
+<div class="layout">
+
+  <!-- LEFT PANEL -->
+  <div class="left-panel">
+
+    <div>
+      <div class="section-label">Number of Cores</div>
+      <div class="cores-row">
+        <label>Cores</label>
+        <select class="cores-select" id="num-cores">
+          <option value="2">2 Cores</option>
+          <option value="3">3 Cores</option>
+          <option value="4" selected>4 Cores</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
+      <div class="section-label">Processes</div>
+      <div style="overflow-x:auto;">
+        <table class="proc-table">
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>Arrival</th>
+              <th>Burst</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="proc-tbody"></tbody>
+        </table>
+      </div>
+      <button class="btn-add" onclick="addProcess()">+ Add Process</button>
+    </div>
+
+    <button class="btn-run" id="run-btn" onclick="runSim()">▶ &nbsp; Run Simulation</button>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right-panel">
+
+    <div class="metrics-row">
+      <div class="metric-box">
+        <div class="metric-val" id="m-cpu">—</div>
+        <div class="metric-label">CPU Utilization</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-val" id="m-tat">—</div>
+        <div class="metric-label">Avg Turnaround Time</div>
+      </div>
+    </div>
+
+    <div class="panel-box">
+      <div class="panel-title">Multi-Core Gantt Chart</div>
+      <div id="gantt-area"><div class="empty">Run a simulation to see the Gantt chart</div></div>
+    </div>
+
+    <div class="panel-box">
+      <div class="panel-title">Process Results</div>
+      <div id="results-area"><div class="empty">No results yet — add processes and run</div></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const PROC_COLORS = [
+  '#4a6fa5','#e07b54','#5a9e6f','#b85c8a','#8b7355',
+  '#5b8db8','#c9763a','#3d8c6b','#9b4a7a','#7a6848'
+];
+const CORE_COLORS = ['#1a1a2e','#4a6fa5','#5a9e6f','#b85c8a'];
+
+let pidCounter = 0;
+let pidColorMap = {};
+
+function pidColor(pid) {
+  if (!pidColorMap[pid]) {
+    pidColorMap[pid] = PROC_COLORS[Object.keys(pidColorMap).length % PROC_COLORS.length];
+  }
+  return pidColorMap[pid];
+}
+
+function addProcess(arrival = null, burst = null) {
+  pidCounter++;
+  const pid = `P${pidCounter}`;
+  const col = pidColor(pid);
+  const arr = arrival !== null ? arrival : Math.floor(Math.random() * 4);
+  const bst = burst !== null ? burst : (Math.floor(Math.random() * 5) + 2);
+  const tbody = document.getElementById('proc-tbody');
+  const tr = document.createElement('tr');
+  tr.id = `proc-row-${pidCounter}`;
+  tr.dataset.pid = pid;
+  tr.innerHTML = `
+    <td><span class="pid-tag" style="background:${col}22;color:${col};border:1px solid ${col}55">${pid}</span></td>
+    <td><input type="number" value="${arr}" min="0" max="99"></td>
+    <td><input type="number" value="${bst}" min="1" max="99"></td>
+    <td><button class="btn-del" onclick="delProcess(${pidCounter})" title="Remove">×</button></td>
+  `;
+  tbody.appendChild(tr);
+}
+
+function delProcess(id) {
+  document.getElementById(`proc-row-${id}`)?.remove();
+}
+
+function collectProcesses() {
+  const rows = document.querySelectorAll('#proc-tbody tr');
+  const procs = [];
+  rows.forEach(row => {
+    const pid = row.dataset.pid;
+    const inputs = row.querySelectorAll('input');
+    procs.push({ pid, arrival: parseInt(inputs[0].value) || 0, burst: parseInt(inputs[1].value) || 1 });
+  });
+  return procs;
+}
+
+async function runSim() {
+  const procs = collectProcesses();
+  if (!procs.length) { alert('Add at least one process.'); return; }
+
+  const btn = document.getElementById('run-btn');
+  btn.textContent = '⏳  Simulating...';
+  btn.disabled = true;
+
+  try {
+    const resp = await fetch('/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ processes: procs, num_cores: parseInt(document.getElementById('num-cores').value) })
+    });
+    const data = await resp.json();
+
+    if (data.error) {
+      document.getElementById('gantt-area').innerHTML = `<div class="error-msg">Error: ${data.error}</div>`;
+      return;
+    }
+
+    animateNum('m-cpu', data.cpu_utilization, '%');
+    animateNum('m-tat', data.avg_turnaround, '');
+    renderGantt(data.gantt_per_core, data.result);
+    renderTable(data.result);
+
+  } catch (e) {
+    document.getElementById('gantt-area').innerHTML = `<div class="error-msg">Server error: ${e.message}</div>`;
+  } finally {
+    btn.textContent = '▶  Run Simulation';
+    btn.disabled = false;
+  }
+}
+
+function animateNum(id, target, suffix) {
+  const el = document.getElementById(id);
+  const dur = 500; const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min((now - t0) / dur, 1);
+    el.textContent = (target * p).toFixed(1) + suffix;
+    if (p < 1) requestAnimationFrame(step);
+    else el.textContent = target.toFixed(1) + suffix;
+  };
+  requestAnimationFrame(step);
+}
+
+function renderGantt(ganttPerCore, results) {
+  const area = document.getElementById('gantt-area');
+  area.innerHTML = '';
+
+  const makespan = Math.max(...results.map(r => r.finish), 1);
+  const numCores = ganttPerCore.length;
+
+  // Legend
+  const legendDiv = document.createElement('div');
+  legendDiv.className = 'core-legend';
+  for (let c = 0; c < numCores; c++) {
+    legendDiv.innerHTML += `<div class="legend-item"><div class="legend-dot" style="background:${CORE_COLORS[c % CORE_COLORS.length]}"></div>Core ${c + 1}</div>`;
+  }
+  area.appendChild(legendDiv);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'gantt-core-wrap';
+
+  for (let c = 0; c < numCores; c++) {
+    const row = document.createElement('div');
+    row.className = 'gantt-core-row';
+
+    const lbl = document.createElement('div');
+    lbl.className = 'core-label';
+    lbl.textContent = `Core ${c + 1}`;
+    row.appendChild(lbl);
+
+    const track = document.createElement('div');
+    track.className = 'gantt-track';
+
+    const blocks = ganttPerCore[c];
+    let prev = 0;
+    blocks.forEach(blk => {
+      // Idle gap
+      if (blk.start > prev) {
+        const idle = document.createElement('div');
+        idle.className = 'gantt-block gantt-idle';
+        idle.style.left = (prev / makespan * 100) + '%';
+        idle.style.width = `calc(${((blk.start - prev) / makespan * 100)}% - 2px)`;
+        idle.title = `Idle [${prev}→${blk.start}]`;
+        track.appendChild(idle);
+      }
+      const col = pidColor(blk.pid);
+      const widthPct = (blk.end - blk.start) / makespan * 100;
+      const div = document.createElement('div');
+      div.className = 'gantt-block';
+      div.style.left = (blk.start / makespan * 100) + '%';
+      div.style.width = `calc(${widthPct}% - 2px)`;
+      div.style.background = col;
+      div.title = `${blk.pid} [${blk.start}→${blk.end}]`;
+      if (widthPct > 5) div.textContent = blk.pid;
+      track.appendChild(div);
+      prev = blk.end;
+    });
+
+    row.appendChild(track);
+    wrap.appendChild(row);
+  }
+  area.appendChild(wrap);
+
+  // Time axis
+  const axis = document.createElement('div');
+  axis.className = 'gantt-axis';
+  const ticks = new Set([0, makespan]);
+  ganttPerCore.flat().forEach(b => { ticks.add(b.start); ticks.add(b.end); });
+  [...ticks].sort((a, b) => a - b).forEach(t => {
+    const tick = document.createElement('div');
+    tick.className = 'gantt-tick';
+    tick.style.left = (t / makespan * 100) + '%';
+    tick.textContent = t;
+    axis.appendChild(tick);
+  });
+  area.appendChild(axis);
+}
+
+function renderTable(results) {
+  const area = document.getElementById('results-area');
+  const sorted = [...results].sort((a, b) => a.pid.localeCompare(b.pid, undefined, { numeric: true }));
+  const table = document.createElement('table');
+  table.className = 'results-table';
+  table.innerHTML = `
+    <thead>
+      <tr>
+        <th>PID</th><th>Core</th><th>Arrival</th><th>Burst</th>
+        <th style="text-align:right">Finish</th>
+        <th style="text-align:right">Turnaround</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${sorted.map(r => {
+        const col = pidColor(r.pid);
+        return `<tr>
+          <td><span class="pid-tag" style="background:${col}22;color:${col};border:1px solid ${col}55">${r.pid}</span></td>
+          <td style="color:var(--muted)">Core ${r.core + 1}</td>
+          <td>${r.arrival}</td>
+          <td>${r.burst}</td>
+          <td class="num">${r.finish}</td>
+          <td class="num">${r.turnaround}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>`;
+  area.innerHTML = '';
+  area.appendChild(table);
+}
+
+// Init with sample data
+[[0,6],[1,4],[2,8],[3,3],[4,5],[5,7]].forEach(([a,b]) => addProcess(a, b));
+</script>
+</body>
+</html>
